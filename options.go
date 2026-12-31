@@ -24,6 +24,7 @@ import (
 	dtlsconfig "github.com/pion/dtls/v4/internal/config"
 	"github.com/pion/dtls/v4/internal/ech"
 	dtlserrors "github.com/pion/dtls/v4/internal/errors"
+	"github.com/pion/dtls/v4/internal/mldsa"
 	dtlsnet "github.com/pion/dtls/v4/internal/net"
 	dtlsstate "github.com/pion/dtls/v4/internal/state"
 	"github.com/pion/dtls/v4/internal/util"
@@ -197,6 +198,7 @@ func WithCustomCipherSuites(fn func() []cryptosuite.Suite) Option {
 }
 
 // WithSignatureSchemes sets the signature schemes.
+// The ML-DSA schemes are not enabled by default. They need DTLS 1.3 and Go 1.27.
 // For functional options, an explicitly empty slice is not allowed.
 func WithSignatureSchemes(schemes ...tls.SignatureScheme) Option {
 	return sliceOption(func(c *dtlsConfig) *[]tls.SignatureScheme { return &c.SignatureSchemes }, schemes, dtlserrors.ErrEmptySignatureSchemes)
@@ -1087,6 +1089,17 @@ const (
 	DisableExtendedMasterSecret
 )
 
+func supportedCertificateKey(publicKey crypto.PublicKey) bool {
+	switch publicKey.(type) {
+	case ed25519.PublicKey, *ecdsa.PublicKey, *rsa.PublicKey:
+		return true
+	default:
+		_, ok := mldsa.KeyAlgorithm(publicKey)
+
+		return ok
+	}
+}
+
 func validateConfig(config *dtlsConfig) error {
 	if config == nil {
 		return dtlserrors.ErrNoConfigProvided
@@ -1105,9 +1118,7 @@ func validateConfig(config *dtlsConfig) error {
 			if !ok {
 				return dtlserrors.ErrInvalidPrivateKey
 			}
-			switch signer.Public().(type) {
-			case ed25519.PublicKey, *ecdsa.PublicKey, *rsa.PublicKey:
-			default:
+			if !supportedCertificateKey(signer.Public()) {
 				return dtlserrors.ErrInvalidPrivateKey
 			}
 		}

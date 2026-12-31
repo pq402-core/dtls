@@ -26,6 +26,9 @@ const (
 	SHA384  Algorithm = 5
 	SHA512  Algorithm = 6
 	Ed25519 Algorithm = 8
+
+	// Intrinsic is the IANA name of value 8. The signature algorithm hashes the message itself.
+	Intrinsic = Ed25519
 )
 
 // String makes hashAlgorithm printable.

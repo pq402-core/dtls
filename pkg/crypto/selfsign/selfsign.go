@@ -18,6 +18,7 @@ import (
 	"time"
 
 	dtlserrors "github.com/pion/dtls/v4/internal/errors"
+	"github.com/pion/dtls/v4/internal/mldsa"
 )
 
 // GenerateSelfSigned creates a self-signed certificate.
@@ -58,14 +59,13 @@ func WithDNS(key crypto.PrivateKey, cn string, sans ...string) (tls.Certificate,
 	}
 
 	switch k := signer.Public().(type) {
-	case ed25519.PublicKey:
-		pubKey = k
-	case *ecdsa.PublicKey:
-		pubKey = k
-	case *rsa.PublicKey:
+	case ed25519.PublicKey, *ecdsa.PublicKey, *rsa.PublicKey:
 		pubKey = k
 	default:
-		return tls.Certificate{}, dtlserrors.ErrSelfSignInvalidPrivateKey
+		if _, isMLDSA := mldsa.KeyAlgorithm(k); !isMLDSA {
+			return tls.Certificate{}, dtlserrors.ErrSelfSignInvalidPrivateKey
+		}
+		pubKey = k
 	}
 
 	/* #nosec */

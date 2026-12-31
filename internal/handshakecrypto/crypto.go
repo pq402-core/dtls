@@ -19,6 +19,7 @@ import (
 	"time"
 
 	dtlserrors "github.com/pion/dtls/v4/internal/errors"
+	"github.com/pion/dtls/v4/internal/mldsa"
 	cryptosuite "github.com/pion/dtls/v4/pkg/crypto/ciphersuite"
 	"github.com/pion/dtls/v4/pkg/crypto/clientcertificate"
 	"github.com/pion/dtls/v4/pkg/crypto/elliptic"
@@ -136,13 +137,23 @@ func validateSignatureAlgOID(cert *x509.Certificate, sigAlg signature.Algorithm)
 	}
 }
 
+// intrinsicHashAlgorithm returns the signature algorithm of keys that sign the
+// message itself instead of a digest: Ed25519 and ML-DSA.
+func intrinsicHashAlgorithm(publicKey crypto.PublicKey) (signature.Algorithm, bool) {
+	if _, ok := publicKey.(ed25519.PublicKey); ok {
+		return signature.Ed25519, true
+	}
+
+	return mldsa.KeyAlgorithm(publicKey)
+}
+
 func validateHandshakeSignatureScheme(
 	publicKey crypto.PublicKey,
 	hashAlgorithm hash.Algorithm,
 	signatureAlgorithm signature.Algorithm,
 ) error {
-	if _, ok := publicKey.(ed25519.PublicKey); ok {
-		if signatureAlgorithm == signature.Ed25519 && hashAlgorithm == hash.Ed25519 {
+	if algorithm, ok := intrinsicHashAlgorithm(publicKey); ok {
+		if signatureAlgorithm == algorithm && hashAlgorithm == hash.Intrinsic {
 			return nil
 		}
 
@@ -226,10 +237,11 @@ func GenerateCertificateVerify(handshakeBodies []byte, signer crypto.Signer, has
 	if err := validateHandshakeSignatureScheme(signer.Public(), hashAlgorithm, signatureAlgorithm); err != nil {
 		return nil, err
 	}
-	if _, ok := signer.Public().(ed25519.PublicKey); ok {
+	if _, ok := intrinsicHashAlgorithm(signer.Public()); ok {
 		// https://pkg.go.dev/crypto/ed25519#PrivateKey.Sign
 		// Sign signs the given message with priv. Ed25519 performs two passes over
 		// messages to be signed and therefore cannot handle pre-hashed messages.
+		// ML-DSA signs the message itself too, with an empty context string.
 		return signer.Sign(rand.Reader, handshakeBodies, crypto.Hash(0))
 	}
 
@@ -289,9 +301,17 @@ func verifyCertificateSignature(message, remoteKeySignature []byte, hashAlgorith
 		return verifyECDSACertificateSignature(pubKey, message, remoteKeySignature, hashAlgorithm)
 	case *rsa.PublicKey:
 		return verifyRSACertificateSignature(pubKey, message, remoteKeySignature, hashAlgorithm, signatureAlgorithm)
+	default:
+		return verifyMLDSACertificateSignature(pubKey, message, remoteKeySignature)
+	}
+}
+
+func verifyMLDSACertificateSignature(pubKey crypto.PublicKey, message, remoteKeySignature []byte) error {
+	if !mldsa.Verify(pubKey, message, remoteKeySignature) {
+		return dtlserrors.ErrKeySignatureMismatch
 	}
 
-	return dtlserrors.ErrInvalidSignatureAlgorithm
+	return nil
 }
 
 func validateVersionedSignatureScheme(key crypto.PublicKey, hashAlgorithm hash.Algorithm, signatureAlgorithm signature.Algorithm, version protocol.Version) error {
@@ -302,6 +322,9 @@ func validateVersionedSignatureScheme(key crypto.PublicKey, hashAlgorithm hash.A
 		if publicKey, ok := key.(*ecdsa.PublicKey); ok && !matchesECDSACurve13(publicKey, hashAlgorithm) {
 			return dtlserrors.ErrInvalidSignatureAlgorithm
 		}
+	} else if signatureAlgorithm.IsMLDSA() {
+		// ML-DSA is defined for (D)TLS 1.3 only.
+		return dtlserrors.ErrInvalidSignatureAlgorithm
 	}
 
 	return validateHandshakeSignatureScheme(key, hashAlgorithm, signatureAlgorithm)

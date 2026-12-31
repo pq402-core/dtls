@@ -77,6 +77,14 @@ func (m *MessageCertificateVerify) validateMarshal() error {
 		return nil
 	}
 
+	if m.SignatureAlgorithm.IsMLDSA() {
+		if m.HashAlgorithm != hash.Intrinsic {
+			return dtlserrors.ErrInvalidSignHashAlgorithm
+		}
+
+		return nil
+	}
+
 	if m.HashAlgorithm > 0xFF || m.SignatureAlgorithm > 0xFF {
 		return dtlserrors.ErrInvalidSignHashAlgorithm
 	}

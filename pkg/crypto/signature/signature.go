@@ -25,11 +25,17 @@ const (
 	RSA_PSS_PSS_SHA256  Algorithm = 0x0809 // nolint: revive,staticcheck
 	RSA_PSS_PSS_SHA384  Algorithm = 0x080a // nolint: revive,staticcheck
 	RSA_PSS_PSS_SHA512  Algorithm = 0x080b // nolint: revive,staticcheck
+
+	// ML-DSA (DTLS 1.3 only) - full SignatureScheme values
+	// https://datatracker.ietf.org/doc/draft-ietf-tls-mldsa/
+	MLDSA44 Algorithm = 0x0904
+	MLDSA65 Algorithm = 0x0905
+	MLDSA87 Algorithm = 0x0906
 )
 
 // Algorithms returns all implemented Signature Algorithms.
 func Algorithms() map[Algorithm]struct{} {
-	return map[Algorithm]struct{}{Anonymous: {}, RSA: {}, ECDSA: {}, Ed25519: {}, RSA_PSS_RSAE_SHA256: {}, RSA_PSS_RSAE_SHA384: {}, RSA_PSS_RSAE_SHA512: {}, RSA_PSS_PSS_SHA256: {}, RSA_PSS_PSS_SHA384: {}, RSA_PSS_PSS_SHA512: {}}
+	return map[Algorithm]struct{}{Anonymous: {}, RSA: {}, ECDSA: {}, Ed25519: {}, RSA_PSS_RSAE_SHA256: {}, RSA_PSS_RSAE_SHA384: {}, RSA_PSS_RSAE_SHA512: {}, RSA_PSS_PSS_SHA256: {}, RSA_PSS_PSS_SHA384: {}, RSA_PSS_PSS_SHA512: {}, MLDSA44: {}, MLDSA65: {}, MLDSA87: {}}
 }
 
 // IsPSS returns true if the algorithm is an RSA-PSS signature scheme.
@@ -37,6 +43,11 @@ func Algorithms() map[Algorithm]struct{} {
 // and 0x0808 is Ed448, which are NOT PSS, so we check specific values instead.
 func (a Algorithm) IsPSS() bool {
 	return a == RSA_PSS_RSAE_SHA256 || a == RSA_PSS_RSAE_SHA384 || a == RSA_PSS_RSAE_SHA512 || a == RSA_PSS_PSS_SHA256 || a == RSA_PSS_PSS_SHA384 || a == RSA_PSS_PSS_SHA512
+}
+
+// IsMLDSA returns true if the algorithm is an ML-DSA signature scheme.
+func (a Algorithm) IsMLDSA() bool {
+	return a == MLDSA44 || a == MLDSA65 || a == MLDSA87
 }
 
 // IsUnsupported returns true if the algorithm is a signature scheme that is

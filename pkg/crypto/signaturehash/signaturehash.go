@@ -14,6 +14,7 @@ import (
 	"crypto/x509"
 
 	dtlserrors "github.com/pion/dtls/v4/internal/errors"
+	"github.com/pion/dtls/v4/internal/mldsa"
 	"github.com/pion/dtls/v4/pkg/crypto/hash"
 	"github.com/pion/dtls/v4/pkg/crypto/signature"
 	"github.com/pion/dtls/v4/pkg/protocol"
@@ -34,6 +35,9 @@ type Algorithm struct {
 //
 // Order follows industry standard preference (ECDSA-first) as used by OpenSSL,
 // BoringSSL, Firefox, Chrome, and other major TLS implementations.
+//
+// ML-DSA schemes are supported in DTLS 1.3 but are not in this list, so they have to
+// be enabled explicitly.
 func Algorithms() []Algorithm {
 	return []Algorithm{
 		// ECDSA schemes (modern, efficient - industry standard preference)
@@ -91,7 +95,7 @@ func (a Algorithm) validForVersion(version protocol.Version) bool {
 		return false
 	}
 	if version != protocol.Version1_3 {
-		return !a.Signature.IsPSS()
+		return !a.Signature.IsPSS() && !a.Signature.IsMLDSA()
 	}
 
 	return a.Signature != signature.RSA && !a.Hash.Insecure() && a.Hash != hash.SHA224
@@ -108,7 +112,9 @@ func (a *Algorithm) isCompatible(signer crypto.Signer, is13 bool) bool {
 		// RSA keys are compatible with both PKCS#1 v1.5 and PSS signatures
 		return a.Signature == signature.RSA || a.Signature.IsPSS()
 	default:
-		return false
+		algorithm, ok := mldsa.KeyAlgorithm(key)
+
+		return ok && a.Signature == algorithm
 	}
 }
 
@@ -182,22 +188,33 @@ func fromNonRSACertificate(algorithm x509.SignatureAlgorithm) (Algorithm, error)
 	case x509.ECDSAWithSHA1:
 		return Algorithm{Hash: hash.SHA1, Signature: signature.ECDSA}, nil
 	default:
+		if mldsaAlgorithm, ok := mldsa.CertificateAlgorithm(algorithm); ok {
+			return Algorithm{Hash: hash.Intrinsic, Signature: mldsaAlgorithm}, nil
+		}
+
 		return Algorithm{}, dtlserrors.ErrInvalidSignatureAlgorithm
 	}
 }
 
 // Unmarshal translates a tls.SignatureScheme to a Algorithm.
 // This function handles both TLS 1.2 byte-split encoding and
-// TLS 1.3 PSS full uint16 schemes.
+// TLS 1.3 PSS and ML-DSA full uint16 schemes.
 func (a *Algorithm) Unmarshal(sigScheme tls.SignatureScheme) error {
-	if signature.Algorithm(sigScheme).IsPSS() {
+	switch scheme := signature.Algorithm(sigScheme); {
+	case scheme.IsMLDSA():
+		if !mldsa.Available() {
+			return dtlserrors.ErrInvalidSignatureAlgorithm
+		}
+		a.Signature = scheme
+		a.Hash = hash.Intrinsic
+	case scheme.IsPSS():
 		// TLS 1.3 PSS scheme - full uint16 is the signature algorithm
-		a.Signature = signature.Algorithm(sigScheme)
+		a.Signature = scheme
 		a.Hash = hash.ExtractHashFromPSS(uint16(sigScheme))
 		if a.Hash == hash.None {
 			return dtlserrors.ErrInvalidHashAlgorithm
 		}
-	} else {
+	default:
 		// TLS 1.2 style - split into hash (high byte) and signature (low byte)
 		a.Signature = signature.Algorithm(sigScheme & 0xFF)
 		a.Hash = hash.Algorithm(sigScheme >> 8)
@@ -217,13 +234,13 @@ func (a *Algorithm) Unmarshal(sigScheme tls.SignatureScheme) error {
 }
 
 // Marshal encodes the Algorithm to the correct TLS 1.2 byte-split or
-// the TLS 1.3 PSS full uint16 schemes.
+// the TLS 1.3 PSS and ML-DSA full uint16 schemes.
 func (a *Algorithm) Marshal() []byte {
 	out := make([]byte, 2)
-	// For PSS schemes, write the full uint16 SignatureScheme value.
+	// For PSS and ML-DSA schemes, write the full uint16 SignatureScheme value.
 	// For other schemes, write hash (high byte) + signature (low byte) in TLS 1.2 style.
-	if a.Signature.IsPSS() {
-		// TLS 1.3 PSS: full uint16 is the signature scheme
+	if a.Signature.IsPSS() || a.Signature.IsMLDSA() {
+		// TLS 1.3: full uint16 is the signature scheme
 		scheme := uint16(a.Signature)
 		out[0] = byte(scheme >> 8)
 		out[1] = byte(scheme & 0xFF)
